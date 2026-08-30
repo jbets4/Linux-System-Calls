@@ -1,0 +1,87 @@
+diff --git a/arch/x86/entry/syscalls/syscall_64.tbl b/arch/x86/entry/syscalls/syscall_64.tbl
+index bbfc6d440870..71d6479f2a3e 100644
+--- a/arch/x86/entry/syscalls/syscall_64.tbl
++++ b/arch/x86/entry/syscalls/syscall_64.tbl
+@@ -1,5 +1,4 @@
+ #
+-# 64-bit system call numbers and entry vectors
+ #
+ # The format is:
+ # <number> <abi> <name> <entry point>
+@@ -388,3 +387,7 @@
+ 545	x32	execveat		__x32_compat_sys_execveat/ptregs
+ 546	x32	preadv2			__x32_compat_sys_preadv64v2
+ 547	x32	pwritev2		__x32_compat_sys_pwritev64v2
++#very first step creating the system call numbers
++548	64	get_proc_log_level	__x64_sys_get_proc_log_level
++549 	64	set_proc_log_level  	__x64_sys_set_proc_log_level
++550	64	proc_log_message	__x64_sys_proc_log_message
+diff --git a/include/linux/syscalls.h b/include/linux/syscalls.h
+index 8e5b2c6d5dea..5d27d8afe5e2 100644
+--- a/include/linux/syscalls.h
++++ b/include/linux/syscalls.h
+@@ -1296,5 +1296,9 @@ static inline unsigned int ksys_personality(unsigned int personality)
+ 
+ 	return old;
+ }
++// system calls for project1
++asmlinkage long sys_get_proc_log_level(void); //retrieves log threshold
++asmlinkage long sys_set_proc_log_level(int new_level); //updates log threshold
++asmlinkage long sys_proc_log_message(char __user *msg_ptr, int lvl); //adds a msg to kernel log. flipped parameters
+ 
+ #endif
+diff --git a/kernel/sys.c b/kernel/sys.c
+index 0a1cdee858de..bb52a3697a8a 100644
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -2807,3 +2807,50 @@ COMPAT_SYSCALL_DEFINE1(sysinfo, struct compat_sysinfo __user *, info)
+ 	return 0;
+ }
+ #endif /* CONFIG_COMPAT */
++
++
++//begins project 1
++
++static int curr_logliz_level = 0;
++
++SYSCALL_DEFINE0(get_proc_log_level){
++	return curr_logliz_level;
++}
++
++SYSCALL_DEFINE1(set_proc_log_level, int, newLevel){ //updates the  log level
++	if (!capable(CAP_SYS_ADMIN)){
++	return -1;}
++	if (newLevel < 0 || newLevel > 7) { //failsafe test to make sure level is 0-7 
++		return -1;}
++	curr_logliz_level = newLevel;
++	return curr_logliz_level;
++}
++
++//log message with added safety checks (for memory management) 
++SYSCALL_DEFINE2(proc_log_message,char __user *,input_msg,int,log_lvl){
++	char safe_buffer[129];
++	if (log_lvl < 0 || log_lvl > 7){
++		return -1;}
++	if (!access_ok(0, input_msg, 128) || __copy_from_user(safe_buffer, input_msg, 128)) {
++		return -1;}  //last check to verify memory with access_ok before pulling data
++	safe_buffer[128] = '\0'; //enforces the 128 limit. 
++	
++	if (log_lvl <= curr_logliz_level){
++		switch(log_lvl){ //i brute force the messages here to avoid errors. 
++			//"PROC.." is the $log_level_name
++			// %s and  %d is respectfully $executable and $pid
++			// $s\n handles the message. 
++			case 0: printk(KERN_EMERG "PROC_OVERRIDE [%s, %d]: %s\n", current->comm, current->pid, safe_buffer); break;
++            		case 1: printk(KERN_ALERT "PROC_ALERT [%s, %d]: %s\n", current->comm, current->pid, safe_buffer); break;
++            		case 2: printk(KERN_CRIT "PROC_CRITICAL [%s, %d]: %s\n", current->comm, current->pid, safe_buffer); break;
++            		case 3: printk(KERN_ERR "PROC_ERROR [%s, %d]: %s\n", current->comm, current->pid, safe_buffer); break;
++            		case 4: printk(KERN_WARNING "PROC_WARNING [%s, %d]: %s\n", current->comm, current->pid, safe_buffer); break;
++            		case 5: printk(KERN_NOTICE "PROC_NOTICE [%s, %d]: %s\n", current->comm, current->pid, safe_buffer); break;
++            		case 6: printk(KERN_INFO "PROC_INFO [%s, %d]: %s\n", current->comm, current->pid, safe_buffer); break;
++            		case 7: printk(KERN_DEBUG "PROC_DEBUG [%s, %d]: %s\n", current->comm, current->pid, safe_buffer); break;
++        	}
++    	}
++
++    return log_lvl;
++}
++		
